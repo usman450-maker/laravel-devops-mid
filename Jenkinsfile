@@ -1,8 +1,11 @@
+
 pipeline {
     agent any
 
     environment {
         COMPOSE_PROJECT_NAME = 'laravel-app'
+        K8S_NAMESPACE = 'devops'
+        DOCKER_IMAGE = 'laravel-devops-app:latest'
     }
 
     stages {
@@ -13,66 +16,63 @@ pipeline {
             }
         }
 
-        stage('Prepare Environment') {
-            steps {
-                sh '''
-                    set -eu
-
-                    if [ ! -f .env ]; then
-                        cp .env.example .env
-                    fi
-
-                    if ! grep -q '^APP_KEY=base64:' .env; then
-                        KEY=$(php -r 'echo "base64:".base64_encode(random_bytes(32));')
-
-                        if grep -q '^APP_KEY=' .env; then
-                            sed -i "s|^APP_KEY=.*|APP_KEY=$KEY|" .env
-                        else
-                            echo "APP_KEY=$KEY" >> .env
-                        fi
-                    fi
-
-                    echo "Laravel environment prepared."
-                '''
-            }
-        }
-
         stage('Build Docker Image') {
             steps {
-                sh 'docker compose build app'
-            }
-        }
-
-        stage('Deploy Application') {
-            steps {
                 sh '''
-                    docker compose up -d
-                    docker compose exec -T app php artisan migrate --force
+                    docker build -t ${DOCKER_IMAGE} .
+                    echo "Docker image built successfully."
                 '''
             }
         }
 
-        stage('Verify Deployment') {
+        stage('Load Image into Minikube') {
             steps {
                 sh '''
-                    docker compose ps
-                    curl --fail --silent --show-error \
-                        http://localhost:8000/ \
-                        --output /dev/null
+                    docker save ${DOCKER_IMAGE} -o /tmp/laravel-devops-app.tar
+
+                    docker exec -i minikube ctr -n k8s.io images import - < /tmp/laravel-devops-app.tar
+
+                    rm -f /tmp/laravel-devops-app.tar
+
+                    echo "Image imported into Minikube."
+                '''
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    kubectl set image deployment/laravel-app \
+                    laravel=${DOCKER_IMAGE} \
+                    -n ${K8S_NAMESPACE}
+
+                    kubectl rollout status deployment/laravel-app \
+                    -n ${K8S_NAMESPACE} --timeout=180s
+                '''
+            }
+        }
+
+        stage('Verify Kubernetes Deployment') {
+            steps {
+                sh '''
+                    kubectl get pods -n ${K8S_NAMESPACE}
+                    kubectl get services -n ${K8S_NAMESPACE}
+                    kubectl get deployment laravel-app -n ${K8S_NAMESPACE}
                 '''
 
-                echo 'Laravel deployment verified successfully!'
+                echo 'Kubernetes deployment verified successfully!'
             }
         }
     }
 
     post {
         success {
-            echo 'CI/CD pipeline completed successfully!'
+            echo 'Jenkins CI/CD with Kubernetes completed successfully!'
         }
 
         failure {
-            echo 'Pipeline failed. Check Console Output for details.'
+            echo 'Pipeline failed. Check Console Output.'
         }
     }
 }
+
