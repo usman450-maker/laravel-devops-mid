@@ -1,0 +1,28 @@
+---
+- name: Deploy Laravel Three Tier Application
+  hosts: webservers
+  become: true
+
+  tasks:
+    - name: Ensure Docker service is running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Start Laravel application using Docker Compose
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: /home/ubuntu/laravel-devops-mid
+      register: compose_result
+      changed_when: "'Started' in compose_result.stdout or 'Created' in compose_result.stdout"
+
+    - name: Display running containers
+      ansible.builtin.command:
+        cmd: docker compose ps
+        chdir: /home/ubuntu/laravel-devops-mid
+      register: containers
+
+    - name: Show deployment status
+      ansible.builtin.debug:
+        var: containers.stdout_lines
