@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -6,6 +5,7 @@ pipeline {
         COMPOSE_PROJECT_NAME = 'laravel-app'
         K8S_NAMESPACE = 'devops'
         DOCKER_IMAGE = 'laravel-devops-app:latest'
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
     }
 
     stages {
@@ -21,6 +21,29 @@ pipeline {
                 sh '''
                     docker build -t ${DOCKER_IMAGE} .
                     echo "Docker image built successfully."
+                '''
+            }
+        }
+
+        stage('Run Laravel Automated Tests') {
+            steps {
+                sh '''
+                    set -e
+
+                    TEST_KEY=$(docker run --rm \
+                        --entrypoint php \
+                        ${DOCKER_IMAGE} \
+                        -r 'echo "base64:".base64_encode(random_bytes(32));')
+
+                    docker run --rm \
+                        -e APP_KEY="$TEST_KEY" \
+                        -v "$WORKSPACE/tests:/var/www/tests:ro" \
+                        -v "$WORKSPACE/phpunit.xml:/var/www/phpunit.xml:ro" \
+                        -v /dev/null:/var/www/.env:ro \
+                        --entrypoint php \
+                        ${DOCKER_IMAGE} artisan test
+
+                    echo "All Laravel automated tests passed."
                 '''
             }
         }
@@ -67,7 +90,7 @@ pipeline {
 
     post {
         success {
-            echo 'Jenkins CI/CD with Kubernetes completed successfully!'
+            echo 'CI/CD completed: Tests passed and Kubernetes deployment successful!'
         }
 
         failure {
@@ -75,4 +98,3 @@ pipeline {
         }
     }
 }
-
