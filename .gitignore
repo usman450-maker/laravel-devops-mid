@@ -25,3 +25,17 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Python and Selenium
+selenium-venv/
+.selenium-venv/
+selenium-tests/screenshots/
+__pycache__/
+.pytest_cache/
+
+# Terraform state and local files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json

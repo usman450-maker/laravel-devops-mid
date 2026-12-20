@@ -75,6 +75,42 @@ pipeline {
             }
         }
 
+        stage('Run Selenium E2E Tests') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Preparing Python environment for Selenium..."
+
+                    python3 -m venv "$WORKSPACE/.selenium-venv"
+
+                    "$WORKSPACE/.selenium-venv/bin/pip" install --disable-pip-version-check selenium==4.55.0
+
+                    echo "Waiting for Selenium Chrome Grid..."
+
+                    READY=0
+                    for attempt in $(seq 1 30); do
+                        if curl -fsS http://127.0.0.1:4444/status | grep -q '"ready":true'; then
+                            READY=1
+                            break
+                        fi
+                        sleep 2
+                    done
+
+                    if [ "$READY" -ne 1 ]; then
+                        echo "Selenium Chrome Grid is not ready."
+                        exit 1
+                    fi
+
+                    echo "Running browser-based CRUD tests..."
+
+                    SELENIUM_URL="http://127.0.0.1:4444" \
+                    APP_URL="http://host.docker.internal/employees" \
+                    "$WORKSPACE/.selenium-venv/bin/python" selenium-tests/test_employee_crud.py
+                '''
+            }
+        }
+
         stage('Verify Kubernetes Deployment') {
             steps {
                 sh '''
