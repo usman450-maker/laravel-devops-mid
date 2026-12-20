@@ -62,22 +62,115 @@ pipeline {
             }
         }
 
+
         stage('Run Selenium E2E Tests') {
             steps {
                 sh '''
                     set -e
 
-                    echo "Preparing Python environment for Selenium..."
+                    TEST_NETWORK="laravel-selenium-network"
+                    DB_CONTAINER="laravel-selenium-test-db"
+                    APP_CONTAINER="laravel-selenium-test"
+                    APP_PORT="18000"
 
+                    cleanup() {
+                        echo "Cleaning temporary Selenium environment..."
+                        docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+                        docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
+                    }
+
+                    trap cleanup EXIT
+
+                    cleanup
+
+                    echo "Creating isolated test network..."
+                    docker network create "$TEST_NETWORK"
+
+                    echo "Starting temporary MySQL database..."
+                    docker run -d \
+                        --name "$DB_CONTAINER" \
+                        --network "$TEST_NETWORK" \
+                        -e MYSQL_ROOT_PASSWORD=TestRootPass123 \
+                        -e MYSQL_DATABASE=laravel_test \
+                        -e MYSQL_USER=laravel_test \
+                        -e MYSQL_PASSWORD=TestPass123 \
+                        mysql:8.4
+
+                    echo "Waiting for MySQL..."
+                    DB_READY=0
+
+                    for attempt in $(seq 1 60); do
+                        if docker exec "$DB_CONTAINER" \
+                            mysqladmin ping -h 127.0.0.1 \
+                            -uroot -pTestRootPass123 --silent; then
+                            DB_READY=1
+                            break
+                        fi
+                        sleep 2
+                    done
+
+                    if [ "$DB_READY" -ne 1 ]; then
+                        echo "Temporary MySQL did not become ready."
+                        exit 1
+                    fi
+
+                    echo "Generating Laravel application key..."
+                    TEST_KEY=$(docker run --rm \
+                        --entrypoint php \
+                        laravel-devops-app:latest \
+                        -r 'echo "base64:".base64_encode(random_bytes(32));')
+
+                    echo "Starting Laravel container from newly built image..."
+                    docker run -d \
+                        --name "$APP_CONTAINER" \
+                        --network "$TEST_NETWORK" \
+                        -p 18000:8000 \
+                        -e APP_ENV=testing \
+                        -e APP_DEBUG=true \
+                        -e APP_KEY="$TEST_KEY" \
+                        -e DB_CONNECTION=mysql \
+                        -e DB_HOST="$DB_CONTAINER" \
+                        -e DB_PORT=3306 \
+                        -e DB_DATABASE=laravel_test \
+                        -e DB_USERNAME=laravel_test \
+                        -e DB_PASSWORD=TestPass123 \
+                        -e SESSION_DRIVER=file \
+                        -e CACHE_STORE=file \
+                        -e QUEUE_CONNECTION=sync \
+                        laravel-devops-app:latest
+
+                    echo "Running database migrations..."
+                    docker exec "$APP_CONTAINER" php artisan migrate --force
+
+                    echo "Waiting for Laravel application..."
+                    APP_READY=0
+
+                    for attempt in $(seq 1 30); do
+                        if curl -fsS http://127.0.0.1:18000/employees >/dev/null; then
+                            APP_READY=1
+                            break
+                        fi
+                        sleep 2
+                    done
+
+                    if [ "$APP_READY" -ne 1 ]; then
+                        echo "Temporary Laravel application is not responding."
+                        docker logs "$APP_CONTAINER"
+                        exit 1
+                    fi
+
+                    echo "Preparing Python Selenium environment..."
                     python3 -m venv "$WORKSPACE/.selenium-venv"
 
-                    "$WORKSPACE/.selenium-venv/bin/pip" install --disable-pip-version-check selenium==4.55.0
+                    "$WORKSPACE/.selenium-venv/bin/pip" install \
+                        --disable-pip-version-check selenium==4.55.0
 
                     echo "Waiting for Selenium Chrome Grid..."
-
                     READY=0
+
                     for attempt in $(seq 1 30); do
-                        if curl -fsS http://127.0.0.1:4444/status | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("value", {}).get("ready") is True else 1)'; then
+                        if curl -fsS http://127.0.0.1:4444/status | \
+                            python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("value", {}).get("ready") is True else 1)'; then
                             READY=1
                             break
                         fi
@@ -89,11 +182,14 @@ pipeline {
                         exit 1
                     fi
 
-                    echo "Running browser-based CRUD tests..."
+                    echo "Running Selenium CRUD tests against NEW Docker image..."
 
                     SELENIUM_URL="http://127.0.0.1:4444" \
-                    APP_URL="http://host.docker.internal/employees" \
-                    "$WORKSPACE/.selenium-venv/bin/python" selenium-tests/test_employee_crud.py
+                    APP_URL="http://host.docker.internal:18000/employees" \
+                    "$WORKSPACE/.selenium-venv/bin/python" \
+                    selenium-tests/test_employee_crud.py
+
+                    echo "ALL SELENIUM TESTS PASSED."
                 '''
             }
         }
