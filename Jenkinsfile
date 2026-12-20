@@ -117,6 +117,7 @@ PY
                     cleanup() {
                         echo "Cleaning temporary Selenium environment..."
                         docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+                        docker network disconnect "$TEST_NETWORK" selenium-chrome >/dev/null 2>&1 || true
                         docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
                     }
 
@@ -126,6 +127,7 @@ PY
 
                     echo "Creating isolated test network..."
                     docker network create "$TEST_NETWORK"
+                    docker network connect "$TEST_NETWORK" selenium-chrome
 
                     echo "Starting temporary MySQL database..."
                     docker run -d \
@@ -226,7 +228,7 @@ PY
                     echo "Running Selenium CRUD tests against NEW Docker image..."
 
                     SELENIUM_URL="http://127.0.0.1:4444" \
-                    APP_URL="http://host.docker.internal:18000/employees" \
+                    APP_URL="http://laravel-selenium-test:8000/employees" \
                     "$WORKSPACE/.selenium-venv/bin/python" \
                     selenium-tests/test_employee_crud.py
 
