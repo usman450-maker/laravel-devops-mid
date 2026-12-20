@@ -62,19 +62,6 @@ pipeline {
             }
         }
 
-        stage('Deploy to Kubernetes') {
-            steps {
-                sh '''
-                    kubectl set image deployment/laravel-app \
-                    laravel=${DOCKER_IMAGE} \
-                    -n ${K8S_NAMESPACE}
-
-                    kubectl rollout status deployment/laravel-app \
-                    -n ${K8S_NAMESPACE} --timeout=180s
-                '''
-            }
-        }
-
         stage('Run Selenium E2E Tests') {
             steps {
                 sh '''
@@ -90,7 +77,7 @@ pipeline {
 
                     READY=0
                     for attempt in $(seq 1 30); do
-                        if curl -fsS http://127.0.0.1:4444/status | grep -q '"ready":true'; then
+                        if curl -fsS http://127.0.0.1:4444/status | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("value", {}).get("ready") is True else 1)'; then
                             READY=1
                             break
                         fi
@@ -107,6 +94,19 @@ pipeline {
                     SELENIUM_URL="http://127.0.0.1:4444" \
                     APP_URL="http://host.docker.internal/employees" \
                     "$WORKSPACE/.selenium-venv/bin/python" selenium-tests/test_employee_crud.py
+                '''
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    kubectl set image deployment/laravel-app \
+                    laravel=${DOCKER_IMAGE} \
+                    -n ${K8S_NAMESPACE}
+
+                    kubectl rollout status deployment/laravel-app \
+                    -n ${K8S_NAMESPACE} --timeout=180s
                 '''
             }
         }
