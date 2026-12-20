@@ -28,6 +28,23 @@ pipeline {
             }
         }
 
+
+        stage('SonarQube Quality Gate') {
+            steps {
+                script {
+                    timeout(time: 5, unit: 'MINUTES') {
+                        def qg = waitForQualityGate()
+
+                        if (qg.status != 'OK') {
+                            error "Pipeline aborted: Quality Gate status is ${qg.status}"
+                        }
+
+                        echo "SonarQube Quality Gate: PASSED"
+                    }
+                }
+            }
+        }
+
         stage('Build Docker Image') {
             steps {
                 sh '''
