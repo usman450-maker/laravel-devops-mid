@@ -47,6 +47,47 @@ pipeline {
                 '''
             }
         }
+        stage('Trivy Security Scan') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "===== TRIVY DOCKER IMAGE SECURITY SCAN ====="
+
+                    trivy image \
+                        --scanners vuln \
+                        --severity CRITICAL,HIGH \
+                        --format json \
+                        --output trivy-report.json \
+                        laravel-devops-app:latest
+
+                    echo "===== VULNERABILITY SUMMARY ====="
+
+                    python3 - <<'PY'
+import json
+from collections import Counter
+
+with open("trivy-report.json") as f:
+    report = json.load(f)
+
+counts = Counter()
+
+for result in report.get("Results", []):
+    for v in result.get("Vulnerabilities", []) or []:
+        counts[v.get("Severity", "UNKNOWN")] += 1
+
+print("CRITICAL:", counts["CRITICAL"])
+print("HIGH:", counts["HIGH"])
+print("TOTAL:", sum(counts.values()))
+PY
+
+                    echo "Trivy scan completed. Report-only mode."
+                '''
+
+                archiveArtifacts artifacts: 'trivy-report.json',
+                    fingerprint: true
+            }
+        }
 
         stage('Load Image into Minikube') {
             steps {
